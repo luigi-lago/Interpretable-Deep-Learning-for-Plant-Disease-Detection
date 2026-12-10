@@ -1,92 +1,96 @@
-# Plant Disease Detection with ResTS and EfficientNet
+# Plant Disease Detection with ResTS and EfficientNet-B0
 
-This project aims to evaluate and compare the performance of two deep learning architectures, ResTS (Resilient Teacher-Student) and EfficientNet-B0, in the classification of plant diseases from image data. It includes separate scripts and Jupyter notebooks for data preprocessing, model training, evaluation, and Grad-CAM-based explainability visualization.
+This project compares two deep learning architectures for classifying plant diseases from leaf images:
 
-## Project Structure
+- **ResTS** (Residual Teacher-Student): an interpretable architecture with a teacher encoder, a decoder and a student encoder.
+- **EfficientNet-B0**: a compact convolutional network.
 
-Here’s an overview of the directory structure and files in the project:
+Both are evaluated on the 38 classes of the PlantVillage dataset, and Grad-CAM is used to see which image regions drive each model's prediction.
+
+This was a group project for the MBA in Data Science & Advanced Analytics at Faculdade Impacta (November 2024). The code, training and analysis in this repository were done by Luigi Lago.
+
+## Results (November 2024 run)
+
+The dataset has 54,305 PlantVillage images in 38 classes, split 70/15/15 within each class: 37,997 for training, 8,129 for validation and 8,179 for testing. Both models were trained for 15 epochs with SGD (learning rate 1e-4, momentum 0.9), batch size 8 and the same data augmentation, on one GPU with TensorFlow 2.4.1.
+
+| Model | Test accuracy | Test F1 (weighted) | Parameters | Test-set inference | Training time per epoch |
+|---|---|---|---|---|---|
+| ResTS, teacher head | 96.4% | 0.964 | 153.4 M (whole ResTS) | 127.5 s (both heads, one pass) | 1,630-1,846 s |
+| ResTS, student head | 96.2% | 0.962 | (same model) | (same pass) | (same run) |
+| EfficientNet-B0 | 95.5% | 0.956 | 20.1 M | 29.4 s | 349-401 s |
+
+EfficientNet-B0 is 0.9 percentage points less accurate than the ResTS teacher. In exchange, it has 7.6 times fewer parameters and runs inference 4.3 times faster.
+
+### How to read these numbers
+
+- **The 0.9-point gap was not tested statistically.** The 2024 run did not save the test predictions. `scripts/evaluate.py` now computes McNemar's exact test and a paired bootstrap interval.
+- **Weighted F1 hides the small classes.** Class sizes range from 152 images (potato, healthy) to 5,507 (orange, citrus greening). `scripts/evaluate.py` also reports macro F1, per-class metrics and confusion matrices.
+- **The training-time comparison favours EfficientNet.** ResTS was compiled with `run_eagerly=True`, which slows training. The inference times are single runs with no warm-up.
+- **The images are lab photos on plain backgrounds.** Accuracy on field photos would be lower and was not measured.
+- **The 2024 split cannot be rebuilt.** It was shuffled without a seed. Images were split one by one, not by plant or leaf.
+
+## Grad-CAM: what changed
+
+The three 2024 images now sit in `images/original_2024/`. Only the teacher map is valid:
+
+| Image | Status |
+|---|---|
+| `gradcam_resTS_teacher.png` | Valid. Grad-CAM on the teacher's last Xception block. |
+| `gradcam_resTS_student.png` | Not the student's attention. It used a layer of the teacher's encoder; the student classifies the teacher's mask with its own nested Xception. |
+| `gradcam_efficientnet.png` | Invalid. EfficientNet-B0 received Xception preprocessing (pixels in [-1, 1]) instead of raw 0-255 pixels. The saved overlay was also drawn on the preprocessed array, which is why it looks washed out. |
+
+`plant_disease/gradcam.py` fixes both problems:
+
+- `gradcam()` handles layers in the model's own graph (the teacher and EfficientNet-B0).
+- `gradcam_nested()` handles the student. It splits the forward pass into three stages: image to mask, mask through the student's nested Xception, then the student's head. The tests check that this staged pass reproduces the model's own student output.
+- Each model gets its own preprocessing.
+
+`scripts/gradcam_grid.py` draws the three maps side by side for a seeded sample of test images, replacing the single-image figures.
+
+## Repository structure
 
 ```bash
-├── data
-│   ├── raw                  # Raw, unprocessed data
-│   ├── results              # Stores results and metrics from training and evaluation
-│   ├── test                 # Test dataset
-│   ├── train                # Training dataset
-│   └── val                  # Validation dataset
-├── images
-│   ├── .gitkeep             # Placeholder file for version control
-├── models
-│   ├── EfficientNetB0_trained_model.h5  # Trained EfficientNet-B0 model weights
-│   └── ResTS_trained_model.h5           # Trained ResTS model weights
-├── notebooks
-│   ├── data_separation.ipynb            # Notebook for data preparation
-│   ├── EfficientNetB0_training.ipynb    # Notebook for EfficientNet-B0 training
-│   ├── Grad_cam.ipynb                   # Notebook for Grad-CAM analysis
-│   ├── model_comparison.ipynb           # Notebook for model comparison
-│   └── ResTS_training.ipynb             # Notebook for ResTS training
-├── .gitignore               # Git ignore file
-├── Classes.py               # Python file defining custom classes
-├── README.md                # This README file
+├── notebooks/                 # original 2024 notebooks, kept with their outputs
+│   ├── data_separation.ipynb
+│   ├── EfficienetB0_training.ipynb
+│   ├── ResTS_training.ipynb
+│   ├── model_comparison.ipynb
+│   └── Grad_cam.ipynb
+├── plant_disease/             # tested helpers added in 2026
+│   ├── split.py               # seeded, stratified split with a manifest
+│   ├── evaluation.py          # macro/weighted F1, per-class report, McNemar, paired bootstrap
+│   ├── timing.py              # inference timing with warm-up and repeats
+│   └── gradcam.py             # Grad-CAM with the right preprocessing and the student's own layer
+├── scripts/
+│   ├── split_data.py
+│   ├── evaluate.py
+│   └── gradcam_grid.py
+├── tests/                     # pytest; Grad-CAM tests use tiny models with the ResTS structure
+├── images/original_2024/      # Grad-CAM images of the 2024 run (see the table above)
+├── Classes.py                 # index -> class name
+└── requirements.txt
 ```
 
-## Getting Started
+Data (`data/`) and trained weights (`models/`) are not versioned.
 
-### Prerequisites
+## Reproducing
 
-This project requires **Python 3.8.10** and the following libraries. You may install them using the command below:
+1. **Get the data.** Put the PlantVillage colour images in `data/raw/<class>/`.
+2. **Split it.** Run `python scripts/split_data.py --seed 42`. This writes `data/{train,val,test}` and `results/split_manifest.csv`.
+3. **Train.** Run `notebooks/EfficienetB0_training.ipynb` and `notebooks/ResTS_training.ipynb`. Note that the 2024 ResTS notebook saves to `data/models/ResTS_trained_model.h5`, while the comparison notebook loads `models/ResTS_trained_model`. Save the model where you will load it from.
+4. **Evaluate.** Run `python scripts/evaluate.py --rests <path> --efficientnet <path>`. It writes these files to `results/`:
+   - `metrics.json`
+   - per-class CSVs
+   - confusion matrices
+   - every test prediction
+5. **Explain.** Run `python scripts/gradcam_grid.py --rests <path> --efficientnet <path>`.
+6. **Test.** Run `python -m pytest -q`.
 
-```bash
-pip install tensorflow==2.4.1 numpy==1.19.2 matplotlib pandas scikit-learn seaborn opencv-python-headless tf-explain
-```
+The code was tested with TensorFlow 2.22 (Keras 3) on CPU. The 2024 run used TensorFlow 2.4.1 (see `requirements.txt`).
 
-## Directory and File Descriptions
+## References
 
-### Data Directory (int<data>)
-
-- **raw/**: This folder contains the raw, unprocessed images used for training, validation, and testing.
-- **train/, val/, test/**: Processed images split into training, validation, and test datasets, respectively.
-- **results/**: Stores model performance metrics and outputs (e.g., CSV files with evaluation metrics).
-
-## Images Directory (images)
-This folder holds generated images, such as Grad-CAM visualizations. The .gitkeep file ensures this folder is tracked by version control.
-
-## Models Directory (models)
-
-- **``EfficientNetB0_trained_model.h5``**: Contains the saved weights of the trained EfficientNet-B0 model.
-- **``ResTS_trained_model.h5``**: Contains the saved weights of the trained ResTS model.
-
-## Notebooks Directory (``notebooks``)
-
-- **``data_separation.ipynb``**: Preprocesses the raw data and splits it into training, validation, and test datasets. Run this notebook first to prepare the data.
-
-- **``EfficientNetB0_training.ipynb``**: Trains the EfficientNet-B0 model on the training dataset. Adjust parameters as needed, then run to generate EfficientNetB0_trained_model.h5.
-
-- **``ResTS_training.ipynb``**: Trains the ResTS model on the training dataset, producing the ResTS_trained_model.h5. This notebook contains a dual-head training structure for ResTeacher and ResStudent networks.
-
-- **``model_comparison.ipynb``**: Compares the performance of ResTS and EfficientNet-B0 models on the test set. Outputs a table with metrics such as accuracy, F1 score, and processing time.
-
-- **``Grad_cam.ipynb``**: Uses Grad-CAM to generate visual explanations for predictions from ResTS and EfficientNet-B0 models. This notebook includes step-by-step instructions on creating Grad-CAM overlays.
-
-## Classes.py
-Defines custom classes and helper functions used in various notebooks.
-
-## Instructions for Replication
-
-**1. Prepare the Data:**
-
-- Run data_separation.ipynb in the notebooks directory. This notebook will split the data into train, val, and test folders and save them in the data/ directory.
-
-**2. Train the Models:**
-
-- Open and run EfficientNetB0_training.ipynb to train EfficientNet-B0. The trained weights will be saved as EfficientNetB0_trained_model.h5 in the models/ directory.
-- Similarly, run ResTS_training.ipynb to train the ResTS model, generating ResTS_trained_model.h5.
-
-**3. Model Comparison:**
-
-- Once training is complete, execute model_comparison.ipynb to evaluate both models on the test dataset. The notebook will output metrics for comparison.
-
-**4. Grad-CAM Analysis:**
-
-- For interpretability, run Grad_cam.ipynb to generate Grad-CAM visualizations. The notebook includes code to process both models (ResTS and EfficientNet-B0) with Grad-CAM, highlighting the regions of images that contributed most to the models' predictions.
-
-This project serves as a comprehensive analysis of ResTS and EfficientNet-B0 architectures for plant disease classification, with steps for data processing, model training, evaluation, and visualization. By following the notebooks sequentially, the project can be replicated and adapted for similar classification tasks.
+- Shah, D. et al. (2022). ResTS: Residual Deep interpretable architecture for plant disease detection. *Information Processing in Agriculture*. https://doi.org/10.1016/j.inpa.2021.06.001
+- Tan, M., Le, Q. V. (2019). EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks. https://doi.org/10.48550/arXiv.1905.11946
+- Hughes, D. P., Salathé, M. (2015). An open access repository of images on plant health to enable the development of mobile disease diagnostics. https://doi.org/10.48550/arXiv.1511.08060
+- Selvaraju, R. R. et al. (2017). Grad-CAM: Visual Explanations from Deep Networks via Gradient-Based Localization. *ICCV*. https://doi.org/10.1109/ICCV.2017.74

@@ -1,0 +1,11 @@
+# Environment of the November 2024 run (see .python-version: Python 3.8.10)
+tensorflow==2.4.1
+numpy==1.19.2
+pandas
+matplotlib
+seaborn
+scikit-learn
+opencv-python-headless
+tf-explain
+# Added in 2026 for the tests in tests/
+pytest
